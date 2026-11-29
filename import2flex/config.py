@@ -76,6 +76,9 @@ class Config:
     start_with_windows: bool = False
     start_minimized: bool = True
     notifications: bool = True
+    check_for_updates: bool = True        # look for a new version once a day
+    last_update_check: float = 0.0        # unix time
+    skipped_version: str = ""             # "Skip this version" choice
 
     # MakeMKV
     makemkv_path: str = field(default_factory=default_makemkv_path)
@@ -122,6 +125,11 @@ class Config:
                 default = getattr(cfg, key)
                 if isinstance(default, bool):
                     value = bool(value)
+                elif isinstance(default, float):
+                    try:
+                        value = float(value)
+                    except (TypeError, ValueError):
+                        continue
                 elif isinstance(default, int):
                     try:
                         value = int(value)

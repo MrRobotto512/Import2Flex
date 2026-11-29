@@ -24,7 +24,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 ; Installs for the current user without admin rights; the user can choose "all users".
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+PrivilegesRequiredOverridesAllowed=commandline dialog
 OutputDir=..\dist
 OutputBaseFilename=Import2Flex-Setup-{#MyAppVersion}
 SetupIconFile=..\build\icon.ico
@@ -64,6 +64,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent
+; In-app updates run setup with /SILENT - reopen the app afterwards.
+Filename: "{app}\{#MyAppExe}"; Flags: nowait runasoriginaluser; Check: WizardSilent
 Filename: "https://www.makemkv.com/download/"; Description: "Download MakeMKV (required for ripping - not found on this PC)"; Flags: shellexec postinstall skipifsilent nowait; Check: not MakeMKVInstalled
 
 [Code]

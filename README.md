@@ -36,6 +36,13 @@ MakeMKV is free while in beta (enter the current beta key from the MakeMKV forum
    MakeMKV if it isn't installed. Uninstall from *Settings → Apps* like any other program; your
    settings in `%APPDATA%\Import2Flex` are kept.
 
+**Updates:** Import2Flex checks GitHub for a new version once a day and shows a notification
+when one is out. Click it, or use **Install update…** in the tray menu, and the app downloads
+the installer, checks it isn't corrupted, then closes, updates and reopens itself. Your settings
+are kept. If a movie is importing, the update waits until it finishes. You can also click
+**Check for updates…** in the tray menu or *Settings → Updates*, and turn off automatic
+checks there.
+
 **Build it yourself:** install Python 3.11+ (and [Inno Setup 6](https://jrsoftware.org/isdl.php)
 for the installer), then double-click `build.bat`. You get `dist\Import2Flex\Import2Flex.exe`
 and `dist\Import2Flex-Setup-x.y.z.exe`.

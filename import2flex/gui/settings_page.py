@@ -6,11 +6,11 @@ from pathlib import Path
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                               QGroupBox, QHBoxLayout, QLineEdit, QMessageBox,
+                               QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QScrollArea, QSpinBox, QVBoxLayout,
                                QWidget)
 
-from .. import startup
+from .. import __version__, startup
 from ..config import Config
 
 HANDBRAKE_PRESETS = [
@@ -50,6 +50,7 @@ class PathEdit(QWidget):
 
 class SettingsPage(QWidget):
     saved = Signal()
+    checkUpdatesRequested = Signal()
 
     def __init__(self, cfg: Config, parent=None):
         super().__init__(parent)
@@ -133,6 +134,19 @@ class SettingsPage(QWidget):
         f.addRow("Plex token:", self.plex_token)
         f.addRow("Plex library section ID:", self.plex_section)
 
+        # Updates
+        self.auto_update = QCheckBox("Check for new versions automatically (once a day)")
+        self.update_status = QLabel(f"Installed version: {__version__}")
+        check_now = QPushButton("Check for updates now")
+        check_now.clicked.connect(self.checkUpdatesRequested)
+        row = QHBoxLayout()
+        row.addWidget(self.update_status, 1)
+        row.addWidget(check_now)
+        g_upd = QGroupBox("Updates")
+        f = QFormLayout(g_upd)
+        f.addRow(self.auto_update)
+        f.addRow(row)
+
         save = QPushButton("Save settings")
         save.setDefault(True)
         save.clicked.connect(self.save)
@@ -148,7 +162,7 @@ class SettingsPage(QWidget):
 
         inner = QWidget()
         v = QVBoxLayout(inner)
-        for g in (g_lib, g_auto, g_mkv, g_hb, g_iso, g_meta):
+        for g in (g_lib, g_auto, g_mkv, g_hb, g_iso, g_meta, g_upd):
             v.addWidget(g)
         v.addStretch(1)
         scroll = QScrollArea(widgetResizable=True)
@@ -169,6 +183,7 @@ class SettingsPage(QWidget):
         self.startup.setChecked(startup.is_enabled() or c.start_with_windows)
         self.minimized.setChecked(c.start_minimized)
         self.notify.setChecked(c.notifications)
+        self.auto_update.setChecked(c.check_for_updates)
         self.makemkv.setText(c.makemkv_path)
         self.min_len.setValue(c.min_title_seconds // 60)
         self.rip_mode.setCurrentIndex(max(0, self.rip_mode.findData(c.rip_mode)))
@@ -200,6 +215,7 @@ class SettingsPage(QWidget):
         c.start_with_windows = self.startup.isChecked()
         c.start_minimized = self.minimized.isChecked()
         c.notifications = self.notify.isChecked()
+        c.check_for_updates = self.auto_update.isChecked()
         c.makemkv_path = self.makemkv.text()
         c.min_title_seconds = self.min_len.value() * 60
         c.rip_mode = self.rip_mode.currentData()
@@ -222,6 +238,9 @@ class SettingsPage(QWidget):
             QMessageBox.critical(self, "Import2Flex", f"Could not save settings:\n{exc}")
             return
         self.saved.emit()
+
+    def set_update_status(self, text: str) -> None:
+        self.update_status.setText(f"Installed version: {__version__}. {text}")
 
     def check_setup(self) -> None:
         problems, ok = [], []

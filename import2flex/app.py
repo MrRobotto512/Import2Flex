@@ -18,6 +18,7 @@ from .pipeline import Engine, Job
 from .gui.icons import app_icon
 from .gui.main_window import MainWindow, open_path
 from .gui.name_dialog import NameDialog
+from .gui.updates import UpdateController
 
 log = logging.getLogger("import2flex")
 
@@ -90,6 +91,7 @@ class TrayApp(QObject):
         self.engine = Engine(cfg, self.bridge)
         self.window = MainWindow(self.engine)
         self._busy_icon = self._paused_icon = False
+        self._last_note_was_update = False
 
         logging.getLogger().addHandler(QtLogHandler(self.bridge))
         self.bridge.logLine.connect(self.window.append_log)
@@ -103,7 +105,14 @@ class TrayApp(QObject):
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip(f"{APP_NAME} - idle")
         self.tray.activated.connect(self._on_tray_activated)
-        self.tray.messageClicked.connect(self.window.show_and_raise)
+        self.tray.messageClicked.connect(self._on_message_clicked)
+        self.updates = UpdateController(
+            cfg, self.window, is_busy=self.engine.busy,
+            quit_for_update=lambda: self.quit(force=True),
+            notify=lambda title, msg: self._on_notify(title, msg, False))
+        self.updates.statusChanged.connect(self.window.settings.set_update_status)
+        self.updates.availableChanged.connect(self._on_update_available)
+        self.window.settings.checkUpdatesRequested.connect(lambda: self.updates.check(manual=True))
         self.tray.setContextMenu(self._build_menu())
         self.tray.show()
         self.window.on_hidden_first_time = lambda: self._on_notify(
@@ -136,6 +145,11 @@ class TrayApp(QObject):
         self.eject_menu = menu.addMenu("Eject")
         menu.addAction("Open Movies folder", lambda: open_path(self.cfg.movies_dir))
         menu.addSeparator()
+        self.update_act = QAction("Install update", menu)
+        self.update_act.triggered.connect(lambda: self.updates.prompt())
+        self.update_act.setVisible(False)
+        menu.addAction(self.update_act)
+        menu.addAction("Check for updates…", lambda: self.updates.check(manual=True))
         menu.addAction("Quit", self.quit)
         self._on_drives({})
         return menu
@@ -171,6 +185,7 @@ class TrayApp(QObject):
 
     @Slot(str, str, bool)
     def _on_notify(self, title: str, message: str, error: bool) -> None:
+        self._last_note_was_update = title == "Update available"
         if error:
             log.error("%s: %s", title, message)
         if self.cfg.notifications or error:
@@ -211,8 +226,19 @@ class TrayApp(QObject):
         log.info("Settings saved")
         self.window.statusBar().showMessage("Settings saved.", 4000)
 
-    def quit(self) -> None:
-        if self.engine.busy():
+    def _on_message_clicked(self) -> None:
+        if self.updates.available is not None and self._last_note_was_update:
+            self.updates.prompt()
+        else:
+            self.window.show_and_raise()
+
+    def _on_update_available(self, rel) -> None:
+        self.update_act.setVisible(rel is not None)
+        if rel is not None:
+            self.update_act.setText(f"Install update {rel.version}…")
+
+    def quit(self, force: bool = False) -> None:
+        if self.engine.busy() and not force:
             answer = QMessageBox.question(
                 self.window, APP_NAME,
                 "An import is still running. Quit anyway? The current import will be cancelled.")
