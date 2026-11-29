@@ -20,7 +20,7 @@ from .icons import app_icon
 from .settings_page import SettingsPage
 
 COLS = ["#", "Source", "Movie", "Status", "Progress", "Details"]
-STATUS_COLORS = {Status.DONE: "#2fbf71", Status.FAILED: "#e5484d", Status.CANCELLED: "#8b8d98"}
+STATUS_COLORS = {Status.DONE: "#2fbf71", Status.DONE_WITH_PROBLEMS: "#e5a00d", Status.FAILED: "#e5484d", Status.CANCELLED: "#8b8d98"}
 
 
 def open_path(path: str | Path) -> None:

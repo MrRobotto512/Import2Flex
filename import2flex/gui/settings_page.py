@@ -85,11 +85,14 @@ class SettingsPage(QWidget):
         self.rip_mode = QComboBox()
         self.rip_mode.addItem("Main movie only (longest title)", "main")
         self.rip_mode.addItem("All titles (extras go in an 'Other' folder)", "all")
+        self.discard_damaged = QCheckBox("Throw away rips with disc read errors (scratches) "
+                                         "instead of adding them with a warning")
         g_mkv = QGroupBox("MakeMKV (ripping)")
         f = QFormLayout(g_mkv)
         f.addRow("makemkvcon64.exe:", self.makemkv)
         f.addRow("Skip titles shorter than:", self.min_len)
         f.addRow("What to rip:", self.rip_mode)
+        f.addRow(self.discard_damaged)
 
         # HandBrake
         self.transcode = QCheckBox("Re-encode with HandBrake to make files smaller (slower)")
@@ -169,6 +172,7 @@ class SettingsPage(QWidget):
         self.makemkv.setText(c.makemkv_path)
         self.min_len.setValue(c.min_title_seconds // 60)
         self.rip_mode.setCurrentIndex(max(0, self.rip_mode.findData(c.rip_mode)))
+        self.discard_damaged.setChecked(c.discard_damaged_rips)
         self.transcode.setChecked(c.transcode)
         self.transcode.toggled.emit(c.transcode)
         self.handbrake.setText(c.handbrake_path)
@@ -199,6 +203,7 @@ class SettingsPage(QWidget):
         c.makemkv_path = self.makemkv.text()
         c.min_title_seconds = self.min_len.value() * 60
         c.rip_mode = self.rip_mode.currentData()
+        c.discard_damaged_rips = self.discard_damaged.isChecked()
         c.transcode = self.transcode.isChecked()
         c.handbrake_path = self.handbrake.text()
         c.handbrake_preset = self.preset.currentText().strip()

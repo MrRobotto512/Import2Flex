@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import csv
 import logging
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +21,15 @@ AP_NAME = 2
 AP_CHAPTER_COUNT = 8
 AP_DURATION = 9
 AP_DISK_SIZE_BYTES = 11
+AP_SEGMENTS_COUNT = 25
+AP_SEGMENTS_MAP = 26
 AP_OUTPUT_FILENAME = 27
+
+# Messages that mean the rip is damaged (glitches, skipped frames, A/V jumps).
+_READ_ERROR = re.compile(r"occurred while reading|hash check failed|read error|"
+                         r"medium error|uncorrectable|scrambled sector", re.I)
+_SYNC_ISSUE = re.compile(r"\bAV sync|synchroni[sz]ation|discontinuit", re.I)
+MSG_READ_ERROR = 2003
 
 
 class MakeMKVError(RuntimeError):
@@ -35,6 +44,18 @@ class Title:
     size_bytes: int = 0
     chapters: int = 0
     output_file: str = ""
+    segments: str = ""         # MakeMKV segment map, e.g. "1-24" or "7,3,12,1"
+
+    @property
+    def segments_in_order(self) -> bool:
+        """True when the title plays its segments sequentially.
+
+        Paramount/Disney/Lionsgate "structure protection" adds decoy titles
+        of the same length as the movie whose segments are shuffled - ripping
+        one of those gives a movie that jumps around and glitches.
+        """
+        nums = segment_numbers(self.segments)
+        return all(b > a for a, b in zip(nums, nums[1:]))
 
 
 @dataclass
@@ -43,9 +64,48 @@ class DiscInfo:
     titles: list[Title] = field(default_factory=list)
 
     def main_title(self) -> Title | None:
+        """Pick the real feature, skipping decoy titles.
+
+        Any title within ~3% of the longest one is a candidate; among those,
+        prefer one whose segments play in order, then more chapters, then
+        the longest / largest, then the lowest index.
+        """
         if not self.titles:
             return None
-        return max(self.titles, key=lambda t: (t.duration, t.size_bytes))
+        longest = max(t.duration for t in self.titles)
+        slack = max(60, longest * 0.03)
+        candidates = [t for t in self.titles if t.duration >= longest - slack]
+        return max(candidates, key=lambda t: (t.segments_in_order, t.chapters,
+                                              t.duration, t.size_bytes, -t.index))
+
+    def decoy_count(self) -> int:
+        """How many near-feature-length titles there are besides the main one."""
+        main = self.main_title()
+        if main is None:
+            return 0
+        slack = max(60, main.duration * 0.03)
+        return sum(1 for t in self.titles
+                   if t is not main and abs(t.duration - main.duration) <= slack)
+
+
+@dataclass
+class RipResult:
+    files: list[Path]
+    read_errors: int = 0
+    sync_issues: int = 0
+    problems: list[str] = field(default_factory=list)   # first few messages, for the log
+
+    @property
+    def damaged(self) -> bool:
+        return self.read_errors > 0
+
+    def summary(self) -> str:
+        parts = []
+        if self.read_errors:
+            parts.append(f"{self.read_errors} disc read error(s)")
+        if self.sync_issues:
+            parts.append(f"{self.sync_issues} audio/video sync issue(s)")
+        return ", ".join(parts)
 
 
 @dataclass
@@ -68,6 +128,41 @@ def parse_duration(text: str) -> int:
     for p in parts:
         secs = secs * 60 + p
     return secs
+
+
+def segment_numbers(segment_map: str) -> list[int]:
+    """``"1-3,7,5"`` -> ``[1, 2, 3, 7, 5]``."""
+    nums: list[int] = []
+    for part in segment_map.replace(" ", "").split(","):
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        try:
+            a = int(lo)
+            b = int(hi) if hi else a
+        except ValueError:
+            continue
+        nums.extend(range(a, b + 1) if b >= a else [a, b])
+    return nums
+
+
+def parse_message_code(line: str) -> int | None:
+    if not line.startswith("MSG:"):
+        return None
+    code = line[4:].split(",", 1)[0]
+    return int(code) if code.isdigit() else None
+
+
+def classify_message(line: str) -> str | None:
+    """``"read"`` / ``"sync"`` for messages that mean a damaged rip, else None."""
+    text = parse_message(line)
+    if text is None:
+        return None
+    if parse_message_code(line) == MSG_READ_ERROR or _READ_ERROR.search(text):
+        return "read"
+    if _SYNC_ISSUE.search(text):
+        return "sync"
+    return None
 
 
 def parse_progress(line: str) -> float | None:
@@ -118,6 +213,8 @@ def parse_info(lines: list[str]) -> DiscInfo:
                 t.chapters = int(value)
             elif attr == AP_OUTPUT_FILENAME:
                 t.output_file = value
+            elif attr == AP_SEGMENTS_MAP:
+                t.segments = value
     info.titles = [titles[k] for k in sorted(titles)]
     return info
 
@@ -143,7 +240,9 @@ class MakeMKV:
         self.min_seconds = max(0, int(min_seconds))
 
     def _base(self) -> list[str]:
-        return [self.exe, "-r", "--cache=16", f"--minlength={self.min_seconds}"]
+        # No --cache: MakeMKV recommends 512 MB+ for DVD conversion, and a tiny cache
+        # hurts reads from worn discs. Its default is sized automatically.
+        return [self.exe, "-r", f"--minlength={self.min_seconds}"]
 
     def _collect(self, args: list[str], cancel: threading.Event | None,
                  on_line: Callable[[str], None] | None = None) -> tuple[int, list[str]]:
@@ -188,10 +287,11 @@ class MakeMKV:
     def rip(self, source: str, title: int | str, out_dir: Path,
             on_progress: Callable[[float], None],
             on_status: Callable[[str], None],
-            cancel: threading.Event | None = None) -> list[Path]:
+            cancel: threading.Event | None = None) -> RipResult:
         out_dir.mkdir(parents=True, exist_ok=True)
         before = set(out_dir.glob("*.mkv"))
         messages: list[str] = []
+        result = RipResult(files=[])
 
         def handle(line: str) -> None:
             frac = parse_progress(line)
@@ -205,6 +305,15 @@ class MakeMKV:
             msg = parse_message(line)
             if msg:
                 messages.append(msg)
+                kind = classify_message(line)
+                if kind == "read":
+                    result.read_errors += 1
+                elif kind == "sync":
+                    result.sync_issues += 1
+                if kind:
+                    if len(result.problems) < 20:
+                        result.problems.append(msg)
+                    log.warning("MakeMKV: %s", msg)
 
         args = [*self._base(), "--progress=-same", "mkv", source, str(title), str(out_dir)]
         code, _ = self._collect(args, cancel, handle)
@@ -212,4 +321,5 @@ class MakeMKV:
         if code != 0 or not produced:
             detail = messages[-1] if messages else f"exit code {code}"
             raise MakeMKVError(f"Rip failed: {detail}")
-        return produced
+        result.files = produced
+        return result

@@ -88,3 +88,53 @@ def test_config_roundtrip(tmp_path, monkeypatch):
     cfg.save()
     loaded = Config.load()
     assert loaded.movies_dir == "M:/Movies" and loaded.transcode and loaded.min_title_seconds == 900
+
+
+# A Paramount-style disc: several titles exactly as long as the movie, but only
+# one plays its segments in order. The decoys come first.
+DECOY_OUTPUT = """\
+CINFO:2,0,"FORREST_GUMP"
+TINFO:0,9,0,"2:21:47"
+TINFO:0,8,0,"28"
+TINFO:0,11,0,"7300000000"
+TINFO:0,26,0,"14,3,22,1-2,9"
+TINFO:1,9,0,"2:21:47"
+TINFO:1,8,0,"28"
+TINFO:1,11,0,"7300000000"
+TINFO:1,26,0,"5,1,17,2-4"
+TINFO:2,9,0,"2:21:47"
+TINFO:2,8,0,"28"
+TINFO:2,11,0,"7300000000"
+TINFO:2,26,0,"1-28"
+TINFO:3,9,0,"0:21:00"
+TINFO:3,26,0,"30"
+"""
+
+
+def test_segment_numbers():
+    assert makemkv.segment_numbers("1-3,7,5") == [1, 2, 3, 7, 5]
+    assert makemkv.segment_numbers("") == []
+    assert makemkv.Title(0, segments="1-28").segments_in_order
+    assert not makemkv.Title(0, segments="14,3,22,1-2,9").segments_in_order
+    assert makemkv.Title(0, segments="").segments_in_order  # unknown -> don't penalise
+
+
+def test_main_title_skips_decoys():
+    info = makemkv.parse_info(DECOY_OUTPUT.splitlines())
+    main = info.main_title()
+    assert main.index == 2
+    assert info.decoy_count() == 2
+
+
+def test_main_title_prefers_longest_when_no_decoys():
+    info = makemkv.parse_info(INFO_OUTPUT.splitlines())
+    assert info.main_title().index == 0
+
+
+def test_classify_read_errors():
+    read = ('MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR\' '
+            'occurred while reading \'/VIDEO_TS/VTS_01_3.VOB\' at offset \'123\'","x"')
+    assert makemkv.classify_message(read) == "read"
+    assert makemkv.classify_message('MSG:3300,0,0,"Too many AV synchronization issues in file","x"') == "sync"
+    assert makemkv.classify_message('MSG:5005,0,1,"1 titles saved","x"') is None
+    assert makemkv.classify_message("PRGV:1,2,3") is None

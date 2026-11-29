@@ -11,7 +11,7 @@ from import2flex.config import Config
 from import2flex.pipeline import Engine, Status
 
 FAKE_MAKEMKV = r'''
-import sys, pathlib
+import sys, pathlib, os
 args = sys.argv[1:]
 if "info" in args:
     print('DRV:0,2,999,1,"Fake drive","MOVIE","D:"')
@@ -25,6 +25,9 @@ i = args.index("mkv")
 title, out = args[i + 2], pathlib.Path(args[i + 3])
 for p in range(0, 65537, 16384):
     print(f"PRGV:{p},{p},65536", flush=True)
+if os.environ.get("FAKE_READ_ERRORS"):
+    for _ in range(3):
+        print('MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred while reading \'/VIDEO_TS/VTS_01_1.VOB\' at offset \'1\'","x"')
 names = ["title_t00.mkv", "title_t01.mkv"] if title == "all" else [f"title_t0{title}.mkv"]
 for n, name in enumerate(names):
     (out / name).write_bytes(b"x" * (2000 - n * 1000))
@@ -119,3 +122,33 @@ def test_failed_rip_keeps_iso(tmp_path):
     assert engine.jobs[0].status == Status.FAILED
     assert "MakeMKV not found" in engine.jobs[0].error
     assert iso.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="fake tools are shebang scripts")
+@pytest.mark.parametrize("discard", [False, True])
+def test_damaged_disc(tmp_path, monkeypatch, discard):
+    monkeypatch.setenv("FAKE_READ_ERRORS", "1")
+    iso = tmp_path / "SCRATCHED.iso"
+    iso.write_bytes(b"iso")
+    cfg = Config(movies_dir=str(tmp_path / "Movies"), work_dir=str(tmp_path / "work"),
+                 makemkv_path=_script(tmp_path / "makemkvcon", FAKE_MAKEMKV),
+                 discard_damaged_rips=discard)
+    events = Events()
+    engine = Engine(cfg, events)
+    engine.start()
+    try:
+        engine.queue_iso(iso)
+        assert events.done.wait(20)
+        time.sleep(0.1)
+    finally:
+        engine.stop()
+    job = engine.jobs[0]
+    movie = tmp_path / "Movies" / "Scratched" / "Scratched.mkv"
+    if discard:
+        assert job.status == Status.FAILED and "damaged" in job.error
+        assert not movie.exists() and iso.exists()
+    else:
+        assert job.status == Status.DONE_WITH_PROBLEMS
+        assert "3 disc read error" in job.warning
+        assert movie.exists()
+        assert events.notes[-1][0] == "Imported with problems"

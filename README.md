@@ -88,6 +88,15 @@ the movie is in your library.
 - **Rip fails right away** – open the MakeMKV app; the beta key may have expired.
 - **Disc isn't detected** – only discs with a `VIDEO_TS` (DVD) or `BDMV` (Blu-ray) folder are
   imported automatically. Use *Import disc now* to force it.
+- **Imported movie glitches, freezes or jumps between scenes** – check the *Log* tab (or the log
+  file) for that movie:
+  - *"disc read error(s)"* – the disc is scratched or dirty. Clean it (wipe from the centre
+    outwards) and import it again. A different drive sometimes reads a disc that one can't.
+    Tick *Throw away rips with disc read errors* in Settings to never add damaged rips.
+  - *"other title(s) the same length as the movie (copy-protection decoys)"* – common on
+    Paramount, Disney and Lionsgate DVDs. Import2Flex picks the title whose scenes play in order;
+    if the log says none do, open the disc in the MakeMKV app to choose the title by hand.
+  - Movies with problems are marked **Done - check video** in orange.
 - **Wrong movie name** – rename the folder and file in Explorer, then use *Refresh Metadata* in
   Plex, or turn on the confirm-name popup.
 

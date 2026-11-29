@@ -38,10 +38,11 @@ class Status:
     ENCODING = "Encoding"
     MOVING = "Moving to library"
     DONE = "Done"
+    DONE_WITH_PROBLEMS = "Done - check video"
     FAILED = "Failed"
     CANCELLED = "Cancelled"
 
-    FINISHED = {DONE, FAILED, CANCELLED}
+    FINISHED = {DONE, DONE_WITH_PROBLEMS, FAILED, CANCELLED}
 
 
 @dataclass
@@ -58,6 +59,7 @@ class Job:
     name: str = ""                    # final "Title (Year)"
     dest: Path | None = None
     error: str = ""
+    warning: str = ""                 # e.g. disc read errors - movie may glitch
     started: datetime = field(default_factory=datetime.now)
     cancel: threading.Event = field(default_factory=threading.Event)
     name_future: Future | None = None
@@ -311,7 +313,19 @@ class Engine:
         else:
             title_arg = main.index
             needed = main.size_bytes
-            log.info("Main title #%d (%d min) of %d", main.index, main.duration // 60, len(info.titles))
+            decoys = info.decoy_count()
+            log.info("Main title #%d (%d min, %d chapters, segments %s) of %d titles",
+                     main.index, main.duration // 60, main.chapters, main.segments or "?",
+                     len(info.titles))
+            if decoys:
+                log.warning("Disc has %d other title(s) the same length as the movie "
+                            "(copy-protection decoys). Picked #%d because its scenes play "
+                            "in order%s.", decoys, main.index,
+                            "" if main.segments_in_order else " - WARNING: none do, the rip may jump around")
+                for t in info.titles:
+                    if t is not main and abs(t.duration - main.duration) <= max(60, main.duration * 0.03):
+                        log.info("  decoy #%d: %d min, %d chapters, segments %s",
+                                 t.index, t.duration // 60, t.chapters, t.segments or "?")
 
         work_root = Path(cfg.work_dir)
         work_root.mkdir(parents=True, exist_ok=True)
@@ -322,15 +336,23 @@ class Engine:
 
         job.work_dir = work_root / f"job{job.id:04d}-{naming.safe_filename(job.label)[:40]}"
         self._set(job, Status.RIPPING, "Starting MakeMKV…", 0)
-        job.ripped = mk.rip(
+        result = mk.rip(
             source, title_arg, job.work_dir,
             on_progress=lambda f: self._set(job, progress=f),
             on_status=lambda s: self._set(job, detail=s),
             cancel=job.cancel,
         )
+        job.ripped = result.files
         log.info("Job %d ripped %d file(s)", job.id, len(job.ripped))
         if job.kind == "disc" and cfg.eject_when_done:
             self.eject(job.drive)
+        if result.read_errors or result.sync_issues:
+            job.warning = (f"{result.summary()} - the video will probably glitch. "
+                           f"Clean the disc and import it again.")
+            log.warning("Job %d: %s", job.id, job.warning)
+            if result.damaged and cfg.discard_damaged_rips:
+                raise RuntimeError(f"Disc is damaged ({result.summary()}); rip discarded. "
+                                   f"Clean the disc and try again.")
 
     def _start_name_prompt(self, job: Job, guess: str) -> Future:
         fut: Future = Future()
@@ -411,8 +433,12 @@ class Engine:
                 log.warning("Could not delete ISO %s: %s", job.iso_path, exc)
 
         plex.refresh_library(cfg.plex_url, cfg.plex_token, cfg.plex_section_id)
-        self._set(job, Status.DONE, str(main_dest), 1)
-        self.events.notify("Movie imported", f"{name} was added to your library.")
+        if job.warning:
+            self._set(job, Status.DONE_WITH_PROBLEMS, job.warning, 1)
+            self.events.notify("Imported with problems", f"{name}: {job.warning}", error=True)
+        else:
+            self._set(job, Status.DONE, str(main_dest), 1)
+            self.events.notify("Movie imported", f"{name} was added to your library.")
 
     def _cleanup(self, job: Job) -> None:
         if job.work_dir and job.work_dir.exists():

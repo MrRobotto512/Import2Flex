@@ -81,6 +81,9 @@ class Config:
     makemkv_path: str = field(default_factory=default_makemkv_path)
     min_title_seconds: int = 1200         # ignore titles shorter than 20 min (menus, trailers)
     rip_mode: str = "main"                # "main" = longest title only, "all" = every title
+    # If the disc had read errors (scratches) the movie will have glitches.
+    # False = still add it to the library but warn; True = throw the rip away.
+    discard_damaged_rips: bool = False
 
     # HandBrake (optional re-encode to shrink files)
     transcode: bool = False
